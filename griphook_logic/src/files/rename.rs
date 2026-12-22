@@ -2,7 +2,7 @@
 
 use std::collections::HashSet;
 use std::path::PathBuf;
-use std::{fmt, fs};
+use std::{fmt, fs, io};
 
 use regex::Regex;
 
@@ -53,14 +53,33 @@ impl<'a> RenameOperation<'a> {
         if targets.len() != renames.len() {
             return Err(RenameError::DuplicateFileNames);
         }
-        for (_, target) in &renames {
+        for (source, target) in &renames {
             if target.exists() {
                 return Err(RenameError::TargetExists(target.to_owned()));
+            }
+            let mut source_with_pp3 = source.to_owned();
+            source_with_pp3.add_extension("pp3");
+            let mut target_with_pp3 = target.to_owned();
+            target_with_pp3.add_extension("pp3");
+            // Only error, if the pp3-target exists and a source pp3-file exists,
+            // that would be renamed to this target file.
+            if target_with_pp3.exists() && source_with_pp3.exists() {
+                return Err(RenameError::TargetExists(target_with_pp3.to_owned()));
             }
         }
         for (from, to) in &renames {
             fs::rename(from, to)
                 .map_err(|err| RenameError::OnRename { from: from.clone(), to: to.clone(), err: err.to_string() })?;
+
+            let mut from_with_pp3 = from.to_owned();
+            from_with_pp3.add_extension("pp3");
+            let mut to_with_pp3 = to.to_owned();
+            to_with_pp3.add_extension("pp3");
+            match fs::rename(&from_with_pp3, &to_with_pp3) {
+                Ok(_) => (),
+                Err(err) if err.kind() == io::ErrorKind::NotFound => (),
+                Err(err) => return Err(RenameError::OnRenamePP3 { from: from_with_pp3.clone(), to: to_with_pp3.clone(), err: err.to_string() }),
+            }
         }
 
         Ok(renames)
@@ -75,7 +94,9 @@ pub enum RenameError {
     TargetToSource,
     DuplicateFileNames,
     TargetExists(PathBuf),
-    OnRename{ from: PathBuf, to: PathBuf, err: String}
+    TargetPP3Exists(PathBuf),
+    OnRename{ from: PathBuf, to: PathBuf, err: String},
+    OnRenamePP3{ from: PathBuf, to: PathBuf, err: String}
 }
 
 impl fmt::Display for RenameError {
@@ -96,8 +117,15 @@ impl fmt::Display for RenameError {
             TargetExists(path) => write!(
                 f, "Target file {} already exists", path.to_string_lossy()
             ),
+            TargetPP3Exists(path) => write!(
+                f, "pp3 Target file {} already exists", path.to_string_lossy()
+            ),
             OnRename{ from, to, err } => write!(
                 f, "Error when renaming file {} into {}: {}",
+                from.to_string_lossy(), to.to_string_lossy(), err
+            ),
+            OnRenamePP3{ from, to, err } => write!(
+                f, "Error when renaming pp3 file {} into {}: {}",
                 from.to_string_lossy(), to.to_string_lossy(), err
             ),
         }
@@ -135,6 +163,40 @@ mod tests {
             "img_2024-01-02_03-04-05_ada_camera_holiday.ORF"
         );
         assert!(renamed[0].1.exists());
+        let _ = fs::remove_dir_all(directory);
+    }
+
+    #[test]
+    #[ignore]
+    // Ignored because it manipulates disc
+    fn replacement_pp3() {
+        let directory = std::env::temp_dir().join(format!("image-renamer-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&directory);
+        fs::create_dir_all(&directory).unwrap();
+        let source = directory.join("img_2024-01-02_03-04-05_ada_camera.ORF");
+        fs::write(&source, []).unwrap();
+        let source_pp3 = directory.join("img_2024-01-02_03-04-05_ada_camera.ORF.pp3");
+        fs::write(&source_pp3, []).unwrap();
+        let files = [ImageFile {
+            path: source.clone(),
+            selected: true,
+        }];
+        let renamed = RenameOperation {
+            files: &files,
+            parser: DEFAULT_PARSER,
+            replacement: DEFAULT_REPLACEMENT,
+            set_name: "holiday"
+        }
+            .execute()
+            .unwrap();
+        assert_eq!(
+            renamed[0].1.file_name().unwrap(),
+            "img_2024-01-02_03-04-05_ada_camera_holiday.ORF"
+        );
+        assert!(renamed[0].1.exists());
+        assert!(directory.join("img_2024-01-02_03-04-05_ada_camera_holiday.ORF.pp3").exists());
+        assert!(!directory.join("img_2024-01-02_03-04-05_ada_camera.ORF").exists());
+        assert!(!directory.join("img_2024-01-02_03-04-05_ada_camera.ORF.pp3").exists());
         let _ = fs::remove_dir_all(directory);
     }
 }
