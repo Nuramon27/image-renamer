@@ -57,6 +57,8 @@ impl<'a> RenameOperation<'a> {
             if target.exists() {
                 return Err(RenameError::TargetExists(target.to_owned()));
             }
+
+            // Check for accompanying pp3-file
             let mut source_with_pp3 = source.to_owned();
             source_with_pp3.add_extension("pp3");
             let mut target_with_pp3 = target.to_owned();
@@ -71,6 +73,7 @@ impl<'a> RenameOperation<'a> {
             fs::rename(from, to)
                 .map_err(|err| RenameError::OnRename { from: from.clone(), to: to.clone(), err: err.to_string() })?;
 
+            // Rename accompanying pp3-file
             let mut from_with_pp3 = from.to_owned();
             from_with_pp3.add_extension("pp3");
             let mut to_with_pp3 = to.to_owned();
